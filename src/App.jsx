@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useMemo } from "react";
+// eslint-disable-next-line no-unused-vars -- motion is used as <motion.div>
 import { motion, AnimatePresence } from "framer-motion";
 import { Line, Pie, Doughnut } from "react-chartjs-2";
 import {
@@ -22,35 +23,53 @@ ChartJS.register(
 const fmt = (n) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(n);
 const pct = (n) => `${Math.round(n)}%`;
 const uid = () => Math.random().toString(36).slice(2, 9);
-const today = () => new Date().toISOString().slice(0, 10);
+const pad = (n) => String(n).padStart(2, "0");
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
 const monthKey = (d) => d.slice(0, 7);
+// "YYYY-MM" for the month that is `back` months before the current one
+const monthsAgo = (back) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - back); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
+const monthLabel = (key, opts = { month: "short" }) => new Date(`${key}-01T00:00`).toLocaleDateString("en-US", opts);
+const sum = (list) => list.reduce((s, x) => s + x.amount, 0);
+const inMonth = (list, key) => list.filter((x) => monthKey(x.date) === key);
+// Change vs. last month in percent, or undefined when there is nothing to compare to
+const change = (now, before) => (before > 0 ? Math.round(((now - before) / before) * 100) : undefined);
+const greeting = () => { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"; };
 
 const CATEGORIES = ["Housing", "Food", "Transport", "Entertainment", "Health", "Shopping", "Savings", "Other"];
 const CAT_COLORS = ["#10b981","#34d399","#6ee7b7","#a7f3d0","#059669","#047857","#065f46","#064e3b"];
 
-const SAMPLE_DATA = {
-  income: [
-    { id: "i1", desc: "Salary", amount: 7500, date: "2025-02-01" },
-    { id: "i2", desc: "Freelance", amount: 1200, date: "2025-02-15" },
-    { id: "i3", desc: "Dividends", amount: 340, date: "2025-01-20" },
-    { id: "i4", desc: "Salary", amount: 7500, date: "2025-01-01" },
-  ],
-  expenses: [
-    { id: "e1", desc: "Rent", amount: 2200, category: "Housing", date: "2025-02-01" },
-    { id: "e2", desc: "Groceries", amount: 480, category: "Food", date: "2025-02-10" },
-    { id: "e3", desc: "Netflix / Spotify", amount: 35, category: "Entertainment", date: "2025-02-08" },
-    { id: "e4", desc: "Gym", amount: 90, category: "Health", date: "2025-02-05" },
-    { id: "e5", desc: "Uber", amount: 120, category: "Transport", date: "2025-02-18" },
-    { id: "e6", desc: "Rent", amount: 2200, category: "Housing", date: "2025-01-01" },
-    { id: "e7", desc: "Groceries", amount: 410, category: "Food", date: "2025-01-12" },
-    { id: "e8", desc: "Shopping", amount: 350, category: "Shopping", date: "2025-01-25" },
-  ],
-  goals: [
-    { id: "g1", name: "Emergency Fund", target: 15000, saved: 9200 },
-    { id: "g2", name: "MacBook Pro", target: 3500, saved: 3500 },
-    { id: "g3", name: "Europe Trip", target: 5000, saved: 1800 },
-  ],
+// Demo data for the last six months, so the dashboard is never empty
+const createSampleData = () => {
+  const income = [], expenses = [];
+  const freelance = [1200, 340, 900, 0, 650, 400];
+  const groceries = [480, 410, 520, 450, 390, 500];
+  const shopping = [160, 350, 220, 600, 180, 420];
+  for (let back = 0; back < 6; back++) {
+    const key = monthsAgo(back);
+    income.push({ id: uid(), desc: "Salary", amount: 7500, date: `${key}-01` });
+    if (freelance[back]) income.push({ id: uid(), desc: "Freelance", amount: freelance[back], date: `${key}-01` });
+    expenses.push(
+      { id: uid(), desc: "Rent", amount: 2200, category: "Housing", date: `${key}-01` },
+      { id: uid(), desc: "Groceries", amount: groceries[back], category: "Food", date: `${key}-01` },
+      { id: uid(), desc: "Public transport", amount: 120, category: "Transport", date: `${key}-01` },
+      { id: uid(), desc: "Clothing", amount: shopping[back], category: "Shopping", date: `${key}-01` },
+    );
+  }
+  return {
+    income, expenses,
+    goals: [
+      { id: uid(), name: "Emergency Fund", target: 15000, saved: 9200 },
+      { id: uid(), name: "New Laptop", target: 3500, saved: 3500 },
+      { id: uid(), name: "Family Trip", target: 5000, saved: 1800 },
+    ],
+  };
 };
+
+// ─── Browser storage ─────────────────────────────────────────────────────────
+const USER_KEY = "wealthtrack:user";
+const dataKey = (user) => `wealthtrack:data:${user.email}`;
+const load = (key) => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };
+const save = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage is blocked or full */ } };
 
 // ─── Wealth Score Algorithm ──────────────────────────────────────────────────
 function calcWealthScore(income, expenses, goals) {
@@ -98,6 +117,7 @@ select option{background:var(--bg3)}
 .score-ring{transform:rotate(-90deg)}
 @keyframes pulse-em{0%,100%{box-shadow:0 0 0 0 rgba(16,185,129,.3)}50%{box-shadow:0 0 0 8px rgba(16,185,129,0)}}
 .pulse{animation:pulse-em 2.5s infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
 @keyframes drift{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-12px) scale(1.01)}}
 .drift{animation:drift 8s ease-in-out infinite}
 `;
@@ -114,7 +134,7 @@ function GlowOrb({ x, y, size = 400, color = "#10b981", opacity = 0.06 }) {
   );
 }
 
-function StatCard({ label, value, sub, trend, delay = 0 }) {
+function StatCard({ label, value, sub, trend, lowerIsBetter = false, delay = 0 }) {
   return (
     <motion.div className="glass" initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }} transition={{ delay, duration: 0.5 }}
@@ -123,7 +143,7 @@ function StatCard({ label, value, sub, trend, delay = 0 }) {
       <div style={{ fontSize: "1.9rem", fontFamily: "'Syne',sans-serif", fontWeight: 700, color: "var(--text)" }}>{value}</div>
       {sub && <div style={{ fontSize: ".8rem", color: "var(--muted)", marginTop: 4 }}>{sub}</div>}
       {trend !== undefined && (
-        <div style={{ marginTop: 8, fontSize: ".8rem", color: trend >= 0 ? "var(--em)" : "#f87171", fontWeight: 600 }}>
+        <div style={{ marginTop: 8, fontSize: ".8rem", color: (lowerIsBetter ? trend <= 0 : trend >= 0) ? "var(--em)" : "#f87171", fontWeight: 600 }}>
           {trend >= 0 ? "▲" : "▼"} {Math.abs(trend)}% vs last month
         </div>
       )}
@@ -150,7 +170,7 @@ function WealthScoreRing({ score }) {
           animate={{ strokeDashoffset: c - dash }}
           transition={{ duration: 1.5, ease: "easeOut", delay: .3 }} />
       </svg>
-      <div style={{ marginTop: -70, textAlign: "center", position: "relative", zIndex: 1 }}>
+      <div style={{ marginTop: -96, height: 92, textAlign: "center", position: "relative", zIndex: 1 }}>
         <motion.div style={{ fontSize: "2rem", fontFamily: "'Syne',sans-serif", fontWeight: 800, color }}
           initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: .8 }}>{score}</motion.div>
         <div style={{ fontSize: ".7rem", color: "var(--muted)", marginTop: 2 }}>{label}</div>
@@ -396,7 +416,7 @@ function LandingPage({ onEnter }) {
       }}>
         <div style={{ fontFamily: "'Syne',sans-serif", fontWeight: 700 }}>
           WealthTrack <span style={{ color: "var(--em)" }}>Black</span>
-          <span style={{ fontWeight: 400, marginLeft: 8, color: "var(--muted)", fontFamily: "'DM Sans',sans-serif" }}>© 2025</span>
+          <span style={{ fontWeight: 400, marginLeft: 8, color: "var(--muted)", fontFamily: "'DM Sans',sans-serif" }}>© 2026</span>
         </div>
         <div style={{ display: "flex", gap: 24 }}>
           {["Privacy", "Terms", "Security", "Contact"].map(l => (
@@ -473,7 +493,7 @@ function AuthPage({ onAuth }) {
 
         <div style={{ marginTop: 24, padding: "16px", background: "rgba(16,185,129,.05)", borderRadius: 10, border: "1px solid rgba(16,185,129,.15)" }}>
           <div style={{ fontSize: ".75rem", color: "var(--muted)", textAlign: "center" }}>
-            Demo: enter any email & password to access the dashboard
+            Demo login: any email and password will work. Your data stays in this browser only.
           </div>
         </div>
       </motion.div>
@@ -484,7 +504,8 @@ function AuthPage({ onAuth }) {
 // ─── Main Dashboard ───────────────────────────────────────────────────────────
 function Dashboard({ user, onLogout }) {
   const [activeTab, setActiveTab] = useState("overview");
-  const [data, setData] = useState(SAMPLE_DATA);
+  const [data, setData] = useState(() => load(dataKey(user)) ?? createSampleData());
+  useEffect(() => save(dataKey(user), data), [user, data]);
   const [newIncome, setNewIncome] = useState({ desc: "", amount: "", date: today() });
   const [newExpense, setNewExpense] = useState({ desc: "", amount: "", category: "Food", date: today() });
   const [newGoal, setNewGoal] = useState({ name: "", target: "" });
@@ -497,7 +518,10 @@ function Dashboard({ user, onLogout }) {
   const totalExpenses = useMemo(() => curExpenses.reduce((s, e) => s + e.amount, 0), [curExpenses]);
   const netSavings = totalIncome - totalExpenses;
   const savingsRate = totalIncome > 0 ? (netSavings / totalIncome) * 100 : 0;
-  const wealthScore = useMemo(() => calcWealthScore(data.income, data.expenses, data.goals), [data]);
+  const wealthScore = useMemo(() => calcWealthScore(curIncome, curExpenses, data.goals), [curIncome, curExpenses, data.goals]);
+
+  const lastIncome = sum(inMonth(data.income, monthsAgo(1)));
+  const lastExpenses = sum(inMonth(data.expenses, monthsAgo(1)));
 
   // Alerts
   const alerts = useMemo(() => {
@@ -535,23 +559,23 @@ function Dashboard({ user, onLogout }) {
   }, [curExpenses]);
 
   const lineData = useMemo(() => {
-    const months = ["Sep", "Oct", "Nov", "Dec", "Jan", "Feb"];
-    const savings = [800, 1200, 900, 1500, 2100, Math.max(netSavings, 0)];
+    const months = [5, 4, 3, 2, 1, 0].map(monthsAgo);
+    const savings = months.map(m => sum(inMonth(data.income, m)) - sum(inMonth(data.expenses, m)));
     return {
-      labels: months,
+      labels: months.map(m => monthLabel(m)),
       datasets: [{
         label: "Net Savings",
         data: savings,
         fill: true,
         backgroundColor: "rgba(16,185,129,.08)",
-        borderColor: "var(--em)",
+        borderColor: "#10b981",
         borderWidth: 2,
-        pointBackgroundColor: "var(--em)",
+        pointBackgroundColor: "#10b981",
         pointRadius: 4,
         tension: .4
       }]
     };
-  }, [netSavings]);
+  }, [data]);
 
   const chartOptions = {
     responsive: true, maintainAspectRatio: false,
@@ -665,20 +689,20 @@ function Dashboard({ user, onLogout }) {
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                     <div>
                       <h1 style={{ fontFamily: "'Syne',sans-serif", fontWeight: 800, fontSize: "1.7rem" }}>
-                        Good morning, {user?.name?.split(" ")[0]} 👋
+                        {greeting()}, {user?.name?.split(" ")[0]} 👋
                       </h1>
                       <p style={{ color: "var(--muted)", fontSize: ".875rem", marginTop: 4 }}>
                         {new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}
                       </p>
                     </div>
-                    <div className="tag" style={{ fontSize: ".8rem", padding: "8px 16px" }}>Feb 2025</div>
+                    <div className="tag" style={{ fontSize: ".8rem", padding: "8px 16px" }}>{monthLabel(curMonth, { month: "short", year: "numeric" })}</div>
                   </div>
 
                   {/* Stats grid */}
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(200px,1fr))", gap: 16 }}>
-                    <StatCard label="Monthly Income" value={fmt(totalIncome)} trend={8} delay={0} />
-                    <StatCard label="Monthly Expenses" value={fmt(totalExpenses)} trend={-3} delay={.05} />
-                    <StatCard label="Net Savings" value={fmt(netSavings)} sub={`${pct(savingsRate)} savings rate`} trend={12} delay={.1} />
+                    <StatCard label="Monthly Income" value={fmt(totalIncome)} trend={change(totalIncome, lastIncome)} delay={0} />
+                    <StatCard label="Monthly Expenses" value={fmt(totalExpenses)} trend={change(totalExpenses, lastExpenses)} lowerIsBetter delay={.05} />
+                    <StatCard label="Net Savings" value={fmt(netSavings)} sub={`${pct(savingsRate)} savings rate`} trend={change(netSavings, lastIncome - lastExpenses)} delay={.1} />
                     <StatCard label="Wealth Score™" value={wealthScore} sub="Out of 100" delay={.15} />
                   </div>
 
@@ -920,11 +944,11 @@ function Dashboard({ user, onLogout }) {
 
 // ─── App Root ────────────────────────────────────────────────────────────────
 export default function App() {
-  const [view, setView] = useState("landing");
-  const [user, setUser] = useState(null);
+  const [view, setView] = useState(() => (load(USER_KEY) ? "dashboard" : "landing"));
+  const [user, setUser] = useState(() => load(USER_KEY));
 
-  const handleAuth = (userData) => { setUser(userData); setView("dashboard"); };
-  const handleLogout = () => { setUser(null); setView("landing"); };
+  const handleAuth = (userData) => { save(USER_KEY, userData); setUser(userData); setView("dashboard"); };
+  const handleLogout = () => { localStorage.removeItem(USER_KEY); setView("landing"); };
 
   return (
     <>
